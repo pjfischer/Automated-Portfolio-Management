@@ -1,0 +1,103 @@
+# Spark Portfolio Manager configuration. All tunables live here.
+
+paths:
+  data_dir: data
+  reports_dir: reports
+  state_file: data/state/portfolio.json
+  seed_prices_csv: /home/pjfischer-spark/quantitative-portfolio-optimization/data/stock_data/sp500.csv
+
+data:
+  start_date: "2007-01-01"
+  benchmark: SPY
+  risk_free_ticker: ^IRX        # 13-week T-bill yield (percent); falls back to rf_fallback
+  rf_fallback: 0.02
+  universe_sources: [sp500, ndx100]
+  download_batch_size: 100
+
+universe:
+  min_market_cap: 2000000000      # $2B
+  min_avg_dollar_volume: 10000000 # $10M, 60-day average close * volume
+  min_price: 10.0
+  adv_window: 60
+
+factors:
+  preset: advanced                # basic | advanced
+  presets:
+    basic:
+      momentum: 0.40
+      quality: 0.20
+      growth: 0.20
+      low_vol: 0.20
+    advanced:
+      momentum: 0.50
+      quality: 0.20
+      growth: 0.10
+      revisions: 0.10
+      low_vol: 0.10
+  momentum:
+    lookbacks_days: [63, 126, 252]
+    skip_days: 5
+  volatility:
+    windows: [60, 90]
+  winsor_sigma: 3.0
+  min_history_days: 260
+
+risk:
+  cov_window: 252
+  cov_method: ledoit_wolf         # ledoit_wolf | ewma
+  ewma_halflife: 60
+  max_annual_vol: 0.50
+  sector_caps:
+    default: 0.30
+    "Information Technology": 0.30
+    "Health Care": 0.30
+  # Expected return model: mu = rf + k * composite_z * sigma_i + w_em * earnings_momentum + w_ts * trend_strength
+  expected_return:
+    top_target: 0.18              # target expected return for the top-ranked name (used to calibrate k)
+    earnings_momentum_weight: 0.02
+    trend_strength_weight: 0.03
+
+optimizer:
+  n_candidates: 20
+  min_names: 5
+  max_names: 10
+  min_weight: 0.05
+  max_weight: 0.15
+  turnover_penalty: 0.5           # Sharpe penalty per unit of one-way turnover
+  pga_steps: 200
+  pga_lr: 0.05
+  objective: max_sharpe           # max_sharpe | mean_cvar
+  cvar_alpha: 0.95
+  cvar_target_return: 0.10
+
+rebalance:
+  interval_days: 14
+  min_hold_days: 14
+  min_weight_change: 0.03
+  transaction_cost_bps: 10
+
+exits:
+  trend_ma_days: 100
+  rs_lookback_days: 20
+  stop_loss: -0.15
+  revenue_miss_threshold: -0.10
+
+tax:
+  enabled: true
+  harvest_loss_threshold: -0.10
+  wash_sale_days: 30
+
+backtest:
+  start: "2008-01-01"
+  end: "2025-12-31"
+  initial_capital: 1000000
+  warmup_days: 260
+  fundamentals_from: "2022-01-01"   # fundamentals only reliable from here
+
+sweep:                              # 2 x 2 x 2 x 1 = 8 full backtests (~3 min each on the GB10)
+  presets: [basic, advanced]
+  max_names: [8, 10]
+  interval_days: [14, 28]
+  min_weight_change: [0.03]
+  train_years: 4
+  test_years: 1

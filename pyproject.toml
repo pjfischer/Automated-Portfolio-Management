@@ -1,0 +1,61 @@
+[project]
+name = "spark-portfolio-manager"
+version = "0.1.0"
+description = "GPU-accelerated factor portfolio manager for the DGX Spark (GB10)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.2,<3",
+    "pandas>=2.3",
+    "scipy>=1.14",
+    "pyarrow>=17",
+    "yfinance>=0.2.60",
+    "lxml>=5",
+    "requests>=2.32",
+    "pyyaml>=6",
+    "typer>=0.12",
+    "rich>=13",
+    "cvxpy>=1.6",
+    "scikit-learn>=1.5",
+    "matplotlib>=3.9",
+]
+
+[project.optional-dependencies]
+# GPU stack for CUDA 13 / aarch64 (DGX Spark GB10). torch on pypi.org ships cu130 for aarch64.
+cuda13 = [
+    "cupy-cuda13x>=13.6",
+    "torch>=2.11",
+]
+cuopt = [
+    "cuopt-cu13==25.10.*",
+]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+]
+
+[project.scripts]
+spm = "spm.cli:app"
+
+[tool.uv]
+managed = true
+
+[[tool.uv.index]]
+name = "nvidia"
+url = "https://pypi.nvidia.com"
+explicit = true
+
+[tool.uv.sources]
+cuopt-cu13 = { index = "nvidia" }
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["spm*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
