@@ -114,6 +114,24 @@ def test_trade_threshold_suppresses_small_changes():
     assert np.isclose(out["C"] / out["D"], 0.08 / 0.70)
 
 
+def test_trade_threshold_no_dust_when_budget_exhausted():
+    # all held names move by <= 3% and already sum to ~1 -> a new name cannot be bought
+    cur = pd.Series({"A": 0.34, "B": 0.33, "C": 0.33})
+    tgt = pd.Series({"A": 0.33, "B": 0.33, "C": 0.33, "D": 0.01})
+    out = apply_trade_threshold(cur, tgt, 0.03)
+    assert "D" not in out.index
+    assert np.isclose(out.sum(), 1.0)
+
+
+def test_apply_targets_ignores_zero_weight_new_names():
+    st = _state_with(["N00"])
+    targets = pd.Series({"N00": 1.0, "HSY": 0.0, "XYZ": 1e-12})
+    px = pd.Series(100.0, index=["N00", "HSY", "XYZ"])
+    trades = st.apply_targets(targets, "2024-01-10", px, pd.Series("Energy", index=px.index))
+    assert set(trades["ticker"]) == {"N00"}
+    assert set(st.positions) == {"N00"}
+
+
 def test_wash_sale_blocks_repurchase():
     cfg = load_config(overrides={"rebalance": {"interval_days": 1, "min_hold_days": 0}})
     st = _state_with(["N00"], date="2023-12-01")

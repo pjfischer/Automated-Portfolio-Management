@@ -11,6 +11,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 
@@ -132,6 +133,10 @@ class PortfolioState:
         for t in all_names:
             w0 = float(cur.get(t, 0.0))
             w1 = float(targets.get(t, 0.0))
+            if not np.isfinite(w1) or w1 < 1e-9:
+                w1 = 0.0
+            if t not in self.positions and w1 == 0.0:
+                continue  # never held and nothing to buy: no trade row
             delta = w1 - w0
             if abs(delta) < 1e-9:
                 action = "HOLD"

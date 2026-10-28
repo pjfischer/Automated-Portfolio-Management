@@ -36,9 +36,13 @@ def apply_trade_threshold(current: pd.Series, target: pd.Series, min_change: flo
     moving = ~small & (tgt > 0)
     budget = 1.0 - fixed
     tot = tgt[moving].sum()
-    if tot > 0 and budget > 0:
+    if tot > 0 and budget > 1e-6:
         out[moving] = tgt[moving] / tot * budget
-    out = out[out > 0]
+    elif moving.any():
+        # drifted holdings already consume the whole budget: nothing meaningful can
+        # be bought, so keep the current book instead of opening dust positions
+        out = cur[cur > 0].copy()
+    out = out[out > 1e-6]
     return out / out.sum()
 
 
