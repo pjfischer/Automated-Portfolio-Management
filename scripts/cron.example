@@ -1,18 +1,19 @@
 # Example crontab for spark-portfolio-manager (signals only; nothing is traded automatically).
-# Install with:  crontab -e   and paste, adjusting the path.
+# Install with:  crontab /home/pjfischer-spark/spark-portfolio-manager/scripts/cron.example
+# (or `crontab -e` and paste). Cron does NOT expand variables inside other variable
+# assignments, so paths are written out in full.
 #
 # Times are local. The weekend run refreshes data and decides whether a rebalance is due
 # (every 14 days); if so, reports/<date>/rebalance.md and trades.csv contain the orders to
 # place Monday morning. The weekday run checks emergency exits after the close.
 
+SHELL=/bin/bash
 SPM=/home/pjfischer-spark/spark-portfolio-manager
-PY=$SPM/.venv/bin
 
 # Saturday 06:00: refresh prices + fundamentals snapshot, then run the rebalance check
-0 6 * * 6   cd $SPM && $PY/spm update-data >> $SPM/reports/cron.log 2>&1 && $PY/spm rebalance >> $SPM/reports/cron.log 2>&1
+0 6 * * 6   cd /home/pjfischer-spark/spark-portfolio-manager && .venv/bin/spm update-data >> reports/cron.log 2>&1 && .venv/bin/spm rebalance >> reports/cron.log 2>&1
 
 # Mon-Fri 17:00: incremental price update and emergency-exit check (trend break, stop-loss, earnings miss)
-0 17 * * 1-5  cd $SPM && $PY/spm update-data --no-fundamentals >> $SPM/reports/cron.log 2>&1 && $PY/spm check-exits >> $SPM/reports/cron.log 2>&1
+0 17 * * 1-5  cd /home/pjfischer-spark/spark-portfolio-manager && .venv/bin/spm update-data --no-fundamentals >> reports/cron.log 2>&1 && .venv/bin/spm check-exits >> reports/cron.log 2>&1
 
-# If check-exits reports a signal, run `spm rebalance` to apply the exits and pick replacements:
-#   $PY/spm rebalance
+# If check-exits reports a signal, run `spm rebalance` to apply the exits and pick replacements.

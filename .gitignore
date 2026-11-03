@@ -1,8 +1,9 @@
 .venv/
-data/
-!data/.gitkeep
-reports/
+/data/
+!/data/.gitkeep
+/reports/
 __pycache__/
 *.pyc
 *.egg-info/
 .pytest_cache/
+.ipynb_checkpoints/

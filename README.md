@@ -43,7 +43,17 @@ Everything is configured in [`config/default.yaml`](config/default.yaml); every 
 | `spm backtest [--start --end --preset --max-names --interval --objective]` | Daily backtest; writes `backtest.md`, `equity.csv/png`, `trades.csv`, `holdings.csv`, `metrics.json`. |
 | `spm sweep [--workers N]` | Grid over presets / max names / interval / threshold with walk-forward selection. |
 
-`scripts/cron.example` has a Saturday 06:00 rebalance and a weekday 17:00 exit check.
+`scripts/cron.example` has a Saturday 06:00 rebalance and a weekday 17:00 exit check
+(`crontab scripts/cron.example` installs it).
+
+## Notebook
+
+`notebooks/portfolio_walkthrough.ipynb` drives the same modules interactively: data coverage,
+GPU factor ranking and its stability, candidate correlation, the subset optimizer with an
+efficient-frontier scatter, a dry-run rebalance for today, a backtest with equity/drawdown/sector
+charts, and the latest report. Install the kernel once with
+`uv pip install -e ".[notebook]" && .venv/bin/python -m ipykernel install --user --name spm --display-name "Python (spm)"`,
+then open the notebook in Cursor/JupyterLab and select the **Python (spm)** kernel.
 
 ## Design notes
 
