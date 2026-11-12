@@ -6,10 +6,11 @@ Two stores:
   ``Ticker.info``, ``eps_trend``, ``eps_revisions``, ``revenue_estimate`` and
   ``earnings_history``. Each run appends a dated snapshot, so over time this
   becomes our own point-in-time history (yfinance itself only exposes "now").
-* ``quarterly.parquet``: long table of quarterly statement items (revenue, gross
+* ``quarterly.parquet`` / ``annual.parquet``: statement items (revenue, gross
   profit, net income, diluted EPS, free cash flow, equity, debt) per ticker and
-  period end. yfinance returns ~5 quarters per call; the store keeps the union
-  across runs so the history grows.
+  period end. ``spm update-data`` fills these from Financial Modeling Prep when
+  ``FMP_API_KEY`` is set (filing date included), and keeps older rows already
+  stored. yfinance is the fallback.
 
 ``quarterly_metrics`` turns the quarterly table into dated TTM metrics that
 become *available* ``report_lag_days`` after period end, which is what the
@@ -25,6 +26,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import yfinance as yf
+
+from spm.data.fmp import FMPPlanError, FMPSymbolError
 
 log = logging.getLogger(__name__)
 
@@ -206,24 +209,50 @@ class FundamentalsStore:
     def _read(path: Path) -> pd.DataFrame:
         return pd.read_parquet(path) if path.exists() else pd.DataFrame()
 
-    def update_quarterly(self, tickers: list[str]) -> pd.DataFrame:
-        return self._update_statements(tickers, fetch_quarterly_rows, self.quarterly_path, "quarterly")
+    def update_quarterly(self, tickers: list[str], fetch=None) -> pd.DataFrame:
+        return self._update_statements(tickers, fetch or fetch_quarterly_rows, self.quarterly_path, "quarterly")
 
-    def update_annual(self, tickers: list[str]) -> pd.DataFrame:
-        return self._update_statements(tickers, fetch_annual_rows, self.annual_path, "annual")
+    def update_annual(self, tickers: list[str], fetch=None) -> pd.DataFrame:
+        return self._update_statements(tickers, fetch or fetch_annual_rows, self.annual_path, "annual")
 
     def _update_statements(self, tickers, fetch, path: Path, label: str) -> pd.DataFrame:
-        frames = [f for f in self._parallel(fetch, tickers, label) if f is not None and not f.empty]
-        new = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-        old = self._read(path)
-        if not old.empty and not new.empty:
-            merged = pd.concat([old, new], ignore_index=True)
-            merged = merged.sort_values(["ticker", "period_end"]).drop_duplicates(["ticker", "period_end"], keep="last")
-        else:
-            merged = new if old.empty else old
-        if not merged.empty:
-            merged.to_parquet(path, index=False)
-        log.info("%s store: %d rows", label, len(merged))
+        merged = self._read(path)
+        batch: list[pd.DataFrame] = []
+
+        def flush() -> None:
+            nonlocal merged
+            frames = [f for f in batch if f is not None and not f.empty]
+            batch.clear()
+            if not frames:
+                return
+            merged = _merge_statement_rows(merged, pd.concat(frames, ignore_index=True))
+            if not merged.empty:
+                merged.to_parquet(path, index=False)
+
+        with ThreadPoolExecutor(max_workers=self.workers) as ex:
+            futs = {ex.submit(fetch, t): t for t in tickers}
+            for i, fut in enumerate(as_completed(futs), 1):
+                try:
+                    batch.append(fut.result())
+                except FMPSymbolError:
+                    continue
+                except FMPPlanError as exc:
+                    log.warning("%s stopped at %s: %s", label, futs[fut], exc)
+                    for pending in futs:
+                        pending.cancel()
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("%s failed for %s: %s", label, futs[fut], exc)
+                if len(batch) >= 40:
+                    flush()
+                if i % 100 == 0:
+                    log.info("%s: %d/%d", label, i, len(tickers))
+            else:
+                flush()
+                log.info("%s store: %d rows", label, len(merged))
+                return merged
+        flush()
+        log.info("%s store: %d rows (partial)", label, len(merged))
         return merged
 
     def _parallel(self, fn, tickers, label):
@@ -291,8 +320,25 @@ def quarterly_metrics(q: pd.DataFrame, report_lag_days: int = 45, periods_per_ye
         if col in q:
             prev_q = g[col].shift(ppy)
             out[name] = (q[col] - prev_q) / prev_q.abs().replace(0, np.nan)
-    out["available"] = pd.to_datetime(out["period_end"]) + pd.Timedelta(days=report_lag_days)
+    lag = pd.to_datetime(out["period_end"]) + pd.Timedelta(days=report_lag_days)
+    if "filed" in q.columns:
+        filed = pd.to_datetime(q["filed"], errors="coerce")
+        # align to `out` (same row order as `q`) and ignore unusable timestamps
+        filed.index = out.index
+        out["available"] = filed.where(filed.notna(), lag)
+    else:
+        out["available"] = lag
     return out.reset_index(drop=True)
+
+
+def _merge_statement_rows(old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
+    """New rows replace the same ticker and period end. Older history is kept."""
+    if old is None or old.empty:
+        return new
+    if new is None or new.empty:
+        return old
+    merged = pd.concat([old, new], ignore_index=True)
+    return merged.sort_values(["ticker", "period_end"]).drop_duplicates(["ticker", "period_end"], keep="last")
 
 
 def as_of_panel(metrics: pd.DataFrame, field: str, dates: pd.DatetimeIndex, tickers: list[str]) -> pd.DataFrame:

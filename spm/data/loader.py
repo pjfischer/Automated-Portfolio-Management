@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from spm.config import Config
+from spm.data.fmp import FMPClient, fmp_api_key, tickers_due
 from spm.data.fundamentals import FundamentalsStore, as_of_panel, quarterly_metrics, snapshot_point_in_time
 from spm.data.prices import PriceStore, ensure_adj_close, rf_for_dates, risk_free_series
 from spm.data.universe import Universe, liquidity_mask
@@ -70,12 +71,63 @@ def update_all(cfg: Config, refresh_universe: bool = False, fundamentals: bool =
         snap = funds.take_snapshot(tickers)
         if "sector_yf" in snap:
             uni.update_sectors_from_fundamentals(snap["sector_yf"].dropna())
-        q = funds.update_quarterly(tickers)
-        a = funds.update_annual(tickers)
+        fetch_q, fetch_a, client = _statement_fetchers(cfg)
+        stale_days = int((cfg.data.get("fmp") or {}).get("stale_days", 100))
+        due_q = tickers_due(funds.quarterly(), tickers, stale_days) if fetch_q else list(tickers)
+        due_a = tickers_due(funds.annual(), tickers, stale_days) if fetch_a else list(tickers)
+        log.info("statements due: %d quarterly, %d annual (of %d)", len(due_q), len(due_a), len(tickers))
+        if client is None:
+            q = funds.update_quarterly(due_q, fetch=fetch_q) if due_q else funds.quarterly()
+            a = funds.update_annual(due_a, fetch=fetch_a) if due_a else funds.annual()
+        else:
+            # Quarterly and annual for the same names travel together, so a request-cap
+            # stop leaves finished names complete instead of quarterly-only.
+            due_q_set, due_a_set = set(due_q), set(due_a)
+            order = [t for t in tickers if t in due_q_set or t in due_a_set]
+            for start in range(0, len(order), 25):
+                chunk = order[start:start + 25]
+                q_chunk = [t for t in chunk if t in due_q_set]
+                a_chunk = [t for t in chunk if t in due_a_set]
+                if q_chunk:
+                    funds.update_quarterly(q_chunk, fetch=fetch_q)
+                if client.stopped.is_set():
+                    log.warning("FMP request cap reached after quarterly; rerun update-data once it resets")
+                    break
+                if a_chunk:
+                    funds.update_annual(a_chunk, fetch=fetch_a)
+                if client.stopped.is_set():
+                    log.warning("FMP request cap reached; rerun update-data once it resets")
+                    break
+            if client.skipped:
+                log.warning("FMP plan has no statements for: %s", ", ".join(client.skipped))
+            q, a = funds.quarterly(), funds.annual()
         summary["snapshot_rows"] = len(snap)
         summary["quarterly_rows"] = len(q)
         summary["annual_rows"] = len(a)
     return summary
+
+
+def _statement_fetchers(cfg: Config):
+    """FMP income, balance sheet and cash flow when a key is configured, else yfinance."""
+    source = str(cfg.data.get("statement_source", "yfinance"))
+    key = fmp_api_key()
+    if source == "fmp" and key:
+        fmp_cfg = cfg.data.get("fmp") or {}
+        client = FMPClient(
+            key,
+            base_url=str(fmp_cfg.get("base_url", "https://financialmodelingprep.com/stable")),
+            limit=int(fmp_cfg.get("limit", 5)),
+            min_interval_s=float(fmp_cfg.get("min_interval_s", 0.08)),
+        )
+        log.info("financial statements: Financial Modeling Prep (limit %s per statement)", client.limit)
+        return (
+            lambda ticker: client.statements(ticker, annual=False),
+            lambda ticker: client.statements(ticker, annual=True),
+            client,
+        )
+    if source == "fmp":
+        log.warning("statement_source is fmp but FMP_API_KEY is not set; using yfinance statements")
+    return None, None, None
 
 
 def fundamental_panels(funds: FundamentalsStore, dates: pd.DatetimeIndex, tickers: list[str]) -> dict[str, pd.DataFrame]:

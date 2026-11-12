@@ -12,7 +12,7 @@ Signals only: no broker integration. Each run writes `reports/<date>/rebalance.m
 ## Pipeline
 
 ```
-yfinance OHLCV + fundamentals  ->  universe filter (cap > $2B, ADV > $10M, px > $10)
+yfinance OHLCV + FMP statements  ->  universe filter (cap > $2B, ADV > $10M, px > $10)
    -> GPU factor engine (CuPy): momentum ex-5d, 60/90d vol, ROE/margins/FCF, revenue/EPS growth, EPS revisions
    -> risk filters: ann. vol <= 50%, sector caps 30%
    -> Ledoit-Wolf covariance + expected-return tilt
@@ -31,12 +31,21 @@ uv pip install -e ".[cuopt]"                                   # optional: cuOpt
 ```
 
 Everything is configured in [`config/default.yaml`](config/default.yaml); every CLI command accepts `--config`.
+Financial statements (income, balance sheet, cash flow) come from Financial Modeling Prep when
+`FMP_API_KEY` is set. Put the key in `.env` in the project root (gitignored), not in the yaml.
+This plan returns the latest 5 quarterly and 5 annual statements per ticker and has a small
+daily request cap, so `spm update-data` fetches only names that are missing or whose newest
+period is older than `fmp.stale_days` (100), and it stops when the cap is hit. Run it again
+after the cap resets to fill in the rest. The filing date is when a figure becomes available.
+A few symbols (notably `BRK-B`, `GOOG`, and some short tickers) are outside the plan and keep
+whatever statement history is already stored. Prices, market cap, EPS revisions and earnings
+surprises still come from yfinance. Set `data.statement_source: yfinance` to skip FMP.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `spm update-data` | Download/refresh constituents, OHLCV (incremental), 13-week T-bill rate, fundamentals snapshot (`Ticker.info`, EPS trend/revisions, revenue estimates, earnings history) and quarterly + annual statements. Each run appends a dated snapshot, building a point-in-time history going forward. |
+| `spm update-data` | Download/refresh constituents, OHLCV (incremental), 13-week T-bill rate, a yfinance fundamentals snapshot (market cap, EPS trend/revisions, revenue estimates, earnings history) and FMP quarterly + annual statements. Each run appends a dated snapshot, building a point-in-time history going forward. |
 | `spm rank [--date] [--preset basic\|advanced]` | Print the composite factor ranking. |
 | `spm rebalance [--force] [--dry-run]` | Weekend job. Decides whether the 14-day rebalance is due or an emergency exit fired; if so runs the optimizer and writes the report. Persists `data/state/portfolio.json`. |
 | `spm check-exits` | Weekday close job. Evaluates trend break (close < 100-DMA and 20d relative strength < 0), stop-loss (-15% from entry) and earnings miss; writes `exits.md`. |
@@ -113,12 +122,12 @@ Wall time 178 s, of which 159 s is the optimizer (469 rebalances x 556k subsets)
   that were removed (bankruptcies, acquisitions, decline) are missing from 2008-2020, which
   inflates returns, especially in the early years and for a momentum strategy. Point-in-time
   constituents would require a paid data source.
-* **Fundamentals only from late 2022.** yfinance exposes ~5 quarterly and ~4 annual statements
-  and no estimate history, so quality/growth/revision factors are only populated from
-  2022-10 onward (annual statements lagged 90 days, quarterly 45 days). Before that the
-  composite is momentum + low-vol only (weights renormalised). Analyst revisions and EPS
-  surprises come only from dated snapshots this tool saves on each `update-data` run, so they
-  enter the backtest from the first snapshot date.
+* **Fundamentals only cover recent years.** FMP on this plan returns 5 quarterly and 5 annual
+  statements per ticker. A figure becomes available on its filing date (a 45/90-day lag is the
+  fallback when the filing date is missing). Older statement rows already in the store are kept.
+  Before that history the composite is momentum + low-vol only (weights renormalised). Analyst
+  revisions and EPS surprises still come only from dated yfinance snapshots, so they enter the
+  backtest from the first snapshot date.
 * **Earnings disaster rule.** Revenue-miss detection compares reported revenue against the
   consensus estimate captured in a prior snapshot, so it only works for quarters after the first
   snapshot. Until then the EPS surprise from `earnings_history` (< -10%) is used as a proxy.

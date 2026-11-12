@@ -13,6 +13,12 @@ data:
   rf_fallback: 0.02
   universe_sources: [sp500, ndx100]
   download_batch_size: 100
+  statement_source: fmp          # fmp | yfinance. The key is FMP_API_KEY in the environment or .env
+  fmp:
+    base_url: https://financialmodelingprep.com/stable
+    limit: 5                     # this subscription rejects a limit above 5
+    min_interval_s: 0.08
+    stale_days: 100              # skip a name whose newest statement is newer than this
 
 universe:
   min_market_cap: 2000000000      # $2B
