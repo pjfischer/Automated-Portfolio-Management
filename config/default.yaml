@@ -54,9 +54,9 @@ risk:
   ewma_halflife: 60
   max_annual_vol: 0.50
   sector_caps:
-    default: 0.30
-    "Information Technology": 0.30
-    "Health Care": 0.30
+    default: 0.40
+    "Information Technology": 0.40
+    "Health Care": 0.40
   # Expected return model: mu = rf + k * composite_z * sigma_i + w_em * earnings_momentum + w_ts * trend_strength
   expected_return:
     top_target: 0.18              # target expected return for the top-ranked name (used to calibrate k)
@@ -64,12 +64,12 @@ risk:
     trend_strength_weight: 0.03
 
 optimizer:
-  n_candidates: 20
+  n_candidates: 25
   min_names: 5
   max_names: 10
   min_weight: 0.05
-  max_weight: 0.15
-  turnover_penalty: 0.5           # Sharpe penalty per unit of one-way turnover
+  max_weight: 0.20
+  turnover_penalty: 0.3           # Sharpe penalty per unit of one-way turnover
   pga_steps: 200
   pga_lr: 0.05
   objective: max_sharpe           # max_sharpe | mean_cvar
