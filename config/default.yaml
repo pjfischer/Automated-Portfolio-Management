@@ -35,11 +35,17 @@ factors:
       growth: 0.20
       low_vol: 0.20
     advanced:
-      momentum: 0.50
+      momentum: 0.40
       quality: 0.20
       growth: 0.10
       revisions: 0.10
+      sentiment: 0.10
       low_vol: 0.10
+  sentiment:
+    lookback_days: 14             # headlines published within this many days
+    min_articles: 1               # fewer than this and the score stays missing
+    page_limit: 50
+    max_pages: 4                  # up to 200 articles per name, newest first
   momentum:
     lookbacks_days: [63, 126, 252]
     skip_days: 5
@@ -67,7 +73,7 @@ optimizer:
   n_candidates: 25
   min_names: 5
   max_names: 10
-  min_weight: 0.05
+  min_weight: 0.03
   max_weight: 0.20
   turnover_penalty: 0.3           # Sharpe penalty per unit of one-way turnover
   pga_steps: 200
@@ -77,8 +83,8 @@ optimizer:
   cvar_target_return: 0.10
 
 rebalance:
-  interval_days: 14
-  min_hold_days: 14
+  interval_days: 7               # Saturday job; trades are for Monday morning
+  min_hold_days: 7
   min_weight_change: 0.03
   transaction_cost_bps: 10
 

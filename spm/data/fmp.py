@@ -163,6 +163,30 @@ class FMPClient:
             return pd.DataFrame()
         return statements_frame(income, balance, cash, ticker)
 
+    def news(self, ticker: str, start: str, end: str, page_limit: int = 50, max_pages: int = 4) -> list:
+        """Stock news between ``start`` and ``end`` (YYYY-MM-DD), newest page first."""
+        url = f"{self.base_url}/news/stock"
+        rows: list = []
+        for page in range(max_pages):
+            if self.stopped.is_set():
+                break
+            payload = self._get(url, {
+                "symbols": ticker,
+                "from": start,
+                "to": end,
+                "limit": page_limit,
+                "page": page,
+            })
+            if not isinstance(payload, list) or not payload:
+                break
+            rows.extend(row for row in payload if isinstance(row, dict))
+            if len(payload) < page_limit:
+                break
+            oldest = min((str(row.get("publishedDate") or "9999") for row in payload if isinstance(row, dict)), default="9999")
+            if oldest[:10] <= start:
+                break
+        return rows
+
     def _rows(self, kind: str, ticker: str, period: str) -> list:
         if self.stopped.is_set():
             return []

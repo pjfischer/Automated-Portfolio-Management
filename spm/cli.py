@@ -58,7 +58,7 @@ def update_data(
     full_refresh: bool = typer.Option(False, help="re-download full price history"),
     verbose: bool = typer.Option(True),
 ):
-    """Download/refresh prices, risk-free rate, fundamentals snapshot and statements."""
+    """Download/refresh prices, risk-free rate, fundamentals snapshot, statements and news sentiment."""
     cfg = _setup(config, verbose)
     from spm.data.loader import update_all
 

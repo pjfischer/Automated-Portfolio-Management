@@ -10,6 +10,7 @@ import pandas as pd
 from spm.config import Config
 from spm.data.fmp import FMPClient, fmp_api_key, tickers_due
 from spm.data.fundamentals import FundamentalsStore, as_of_panel, quarterly_metrics, snapshot_point_in_time
+from spm.data.sentiment import news_point_in_time, update_news_sentiment
 from spm.data.prices import PriceStore, ensure_adj_close, rf_for_dates, risk_free_series
 from spm.data.universe import Universe, liquidity_mask
 
@@ -104,6 +105,8 @@ def update_all(cfg: Config, refresh_universe: bool = False, fundamentals: bool =
         summary["snapshot_rows"] = len(snap)
         summary["quarterly_rows"] = len(q)
         summary["annual_rows"] = len(a)
+        sent = update_news_sentiment(cfg, tickers, client)
+        summary["news_sentiment"] = int(sent["news_sentiment"].notna().sum()) if not sent.empty else 0
     return summary
 
 
@@ -144,6 +147,7 @@ def fundamental_panels(funds: FundamentalsStore, dates: pd.DatetimeIndex, ticker
         out[f] = panel
     for f in SNAPSHOT_FIELDS:
         out[f] = snapshot_point_in_time(funds, f, dates, tickers)
+    out["news_sentiment"] = news_point_in_time(funds.dir / "news", dates, tickers)
     return out
 
 

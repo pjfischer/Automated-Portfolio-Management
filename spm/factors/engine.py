@@ -21,7 +21,7 @@ class FactorPanel:
     """Host-side DataFrames (dates x tickers). ``composite`` is the ranking score."""
 
     composite: pd.DataFrame
-    factors: dict[str, pd.DataFrame]  # momentum, low_vol, quality, growth, revisions
+    factors: dict[str, pd.DataFrame]  # momentum, low_vol, quality, growth, revisions, sentiment
     vol_ann: pd.DataFrame  # 60d annualised vol (for the 50% filter and mu scaling)
     trend_strength: pd.DataFrame  # z of close / MA100 - 1
     earnings_momentum: pd.DataFrame  # z of eps revisions + surprise
@@ -119,6 +119,10 @@ class FactorEngine:
                 em = [a for a in rev + [z("last_eps_surprise")] if a is not None]
                 if em:
                     earnings_momentum = ops.nanmean_stack(em)
+                if "sentiment" in self.weights:
+                    tone = z("news_sentiment")
+                    if tone is not None:
+                        factors["sentiment"] = tone
 
         with timer("composite", timings):
             composite = ops.weighted_composite(factors, self.weights)

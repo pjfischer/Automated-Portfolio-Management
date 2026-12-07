@@ -4,7 +4,7 @@
 # assignments, so paths are written out in full.
 #
 # Times are local. The weekend run refreshes data and decides whether a rebalance is due
-# (every 14 days); if so, reports/<date>/rebalance.md and trades.csv contain the orders to
+# (every 7 days); if so, reports/<date>/rebalance.md and trades.csv contain the orders to
 # place Monday morning. The weekday run checks emergency exits after the close.
 
 SHELL=/bin/bash

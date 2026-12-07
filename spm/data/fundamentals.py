@@ -71,6 +71,27 @@ def _row(df: pd.DataFrame | None, name: str) -> pd.Series | None:
     return df.loc[name]
 
 
+def eps_revision(current, previous, positive_base: bool = False) -> float | None:
+    """Percent change in an EPS estimate.
+
+    A prior estimate of zero is undefined. When ``positive_base`` is set, a
+    negative prior estimate is also left missing: dividing by a negative base
+    flips the sign, so a cut looks like an upgrade.
+    """
+    if current is None or previous is None or pd.isna(current) or pd.isna(previous):
+        return None
+    try:
+        current_f = float(current)
+        previous_f = float(previous)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(current_f) or not np.isfinite(previous_f) or previous_f == 0.0:
+        return None
+    if positive_base and previous_f < 0.0:
+        return None
+    return current_f / previous_f - 1.0
+
+
 def fetch_snapshot_row(ticker: str) -> dict:
     """Live point-in-time snapshot for one ticker."""
     t = yf.Ticker(ticker)
@@ -86,8 +107,10 @@ def fetch_snapshot_row(ticker: str) -> dict:
                 cur = trend.loc[per].get("current")
                 for ago in ("30daysAgo", "90daysAgo"):
                     old = trend.loc[per].get(ago)
-                    if cur is not None and old not in (None, 0) and pd.notna(old) and pd.notna(cur):
-                        row[f"eps_rev_{tag}_{ago[:2]}d"] = float(cur) / float(old) - 1.0
+                    # Next-year 30-day change is the revisions factor. A negative base is not a usable percent.
+                    change = eps_revision(cur, old, positive_base=(tag == "fy1" and ago == "30daysAgo"))
+                    if change is not None:
+                        row[f"eps_rev_{tag}_{ago[:2]}d"] = change
     rev = _safe(lambda: t.eps_revisions)
     if rev is not None and not rev.empty:
         for per, tag in (("0y", "fy0"), ("+1y", "fy1")):

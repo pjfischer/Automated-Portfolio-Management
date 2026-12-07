@@ -3,7 +3,7 @@
 GPU-accelerated factor portfolio manager for the NVIDIA DGX Spark (GB10). It ranks an
 S&P 500 + NASDAQ 100 universe on momentum / quality / growth / analyst-revision / low-volatility
 factors, solves a cardinality-constrained maximum-Sharpe portfolio of 7-10 names on the GPU,
-enforces 14-day holding, emergency-exit and tax-aware rules, and emits a manual trade list.
+enforces a 7-day holding period, emergency-exit and tax-aware rules, and emits a manual trade list.
 A daily backtest engine runs the same rules module over 2008-2025.
 
 Signals only: no broker integration. Each run writes `reports/<date>/rebalance.md`,
@@ -12,12 +12,12 @@ Signals only: no broker integration. Each run writes `reports/<date>/rebalance.m
 ## Pipeline
 
 ```
-yfinance OHLCV + FMP statements  ->  universe filter (cap > $2B, ADV > $10M, px > $10)
-   -> GPU factor engine (CuPy): momentum ex-5d, 60/90d vol, ROE/margins/FCF, revenue/EPS growth, EPS revisions
+yfinance OHLCV + FMP statements + 14-day news tone  ->  universe filter (cap > $2B, ADV > $10M, px > $10)
+   -> GPU factor engine (CuPy): momentum ex-5d, 60/90d vol, ROE/margins/FCF, revenue/EPS growth, EPS revisions, news sentiment
    -> risk filters: ann. vol <= 50%, sector caps 30%
    -> Ledoit-Wolf covariance + expected-return tilt
    -> GPU optimizer: every 7..10-name subset of the top 20 candidates (556,206 subsets) solved at once
-   -> rules: 14-day cycle, min hold, 3% trade threshold, exits, tax-loss harvesting, wash-sale guard
+   -> rules: 7-day cycle, min hold, 3% trade threshold, exits, tax-loss harvesting, wash-sale guard
    -> rebalance.md / trades.csv / portfolio.json
 ```
 
@@ -45,9 +45,9 @@ surprises still come from yfinance. Set `data.statement_source: yfinance` to ski
 
 | Command | What it does |
 |---|---|
-| `spm update-data` | Download/refresh constituents, OHLCV (incremental), 13-week T-bill rate, a yfinance fundamentals snapshot (market cap, EPS trend/revisions, revenue estimates, earnings history) and FMP quarterly + annual statements. Each run appends a dated snapshot, building a point-in-time history going forward. |
+| `spm update-data` | Download/refresh constituents, OHLCV (incremental), 13-week T-bill rate, a yfinance fundamentals snapshot (market cap, EPS trend/revisions, revenue estimates, earnings history), FMP quarterly + annual statements, and a news-sentiment score from the last 14 days of FMP headlines. Each run appends a dated snapshot, building a point-in-time history going forward. |
 | `spm rank [--date] [--preset basic\|advanced]` | Print the composite factor ranking. |
-| `spm rebalance [--force] [--dry-run]` | Weekend job. Decides whether the 14-day rebalance is due or an emergency exit fired; if so runs the optimizer and writes the report. Persists `data/state/portfolio.json`. |
+| `spm rebalance [--force] [--dry-run]` | Saturday job. Decides whether the 7-day rebalance is due or an emergency exit fired; if so runs the optimizer and writes the report. Persists `data/state/portfolio.json`. |
 | `spm check-exits` | Weekday close job. Evaluates trend break (close < 100-DMA and 20d relative strength < 0), stop-loss (-15% from entry) and earnings miss; writes `exits.md`. |
 | `spm backtest [--start --end --preset --max-names --interval --objective]` | Daily backtest; writes `backtest.md`, `equity.csv/png`, `trades.csv`, `holdings.csv`, `metrics.json`. |
 | `spm sweep [--workers N]` | Grid over presets / max names / interval / threshold with walk-forward selection. |
@@ -67,7 +67,8 @@ then open the notebook in Cursor/JupyterLab and select the **Python (spm)** kern
 ## Design notes
 
 **Factor presets.** `basic` = 40% momentum / 20% quality / 20% growth / 20% low-vol.
-`advanced` (default) = 50% momentum / 20% quality / 10% growth / 10% revisions / 10% low-vol.
+`advanced` (default) = 40% momentum / 20% quality / 10% growth / 10% revisions / 10% news sentiment / 10% low-vol.
+News sentiment is the average tone of Financial Modeling Prep headlines and blurbs published in the previous 14 days (`factors.sentiment`). A name with no articles is left missing and the other weights are renormalised for that name.
 Momentum is the mean z-score of 3/6/12-month returns ending 5 trading days ago; each component
 is winsorised at 3 sigma and z-scored cross-sectionally over the eligible universe. When a factor
 is unavailable for a cell the remaining weights are renormalised.
@@ -85,7 +86,7 @@ book. The best feasible subset is re-solved exactly with cvxpy (convex max-Sharp
 with sector caps). `--objective mean_cvar` swaps the final re-solve for a scenario-based mean-CVaR
 LP (uses cuOpt through cvxpy if installed).
 
-**Rules.** Scheduled rebalance every 14 calendar days. Positions held < 14 days are forced into
+**Rules.** Scheduled rebalance every 7 calendar days, checked Saturday morning so the trades can be placed Monday. Positions held < 7 days are forced into
 the optimizer's subset (cannot be sold) unless an emergency exit fires. Current holdings still
 ranked in the top 40 stay in the optimizer's candidate set so the turnover penalty can keep them;
 holdings that fall further are dropped as deteriorating. Trades with |weight change| <= 3% are
@@ -127,7 +128,8 @@ Wall time 178 s, of which 159 s is the optimizer (469 rebalances x 556k subsets)
   fallback when the filing date is missing). Older statement rows already in the store are kept.
   Before that history the composite is momentum + low-vol only (weights renormalised). Analyst
   revisions and EPS surprises still come only from dated yfinance snapshots, so they enter the
-  backtest from the first snapshot date.
+  backtest from the first snapshot date. News sentiment likewise enters only from the first
+  `data/fundamentals/news/<date>.parquet` written by `update-data`.
 * **Earnings disaster rule.** Revenue-miss detection compares reported revenue against the
   consensus estimate captured in a prior snapshot, so it only works for quarters after the first
   snapshot. Until then the EPS surprise from `earnings_history` (< -10%) is used as a proxy.

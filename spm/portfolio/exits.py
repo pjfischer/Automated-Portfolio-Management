@@ -1,4 +1,4 @@
-"""Emergency exit rules, evaluated daily regardless of the 14-day holding period."""
+"""Emergency exit rules, evaluated daily regardless of the holding period."""
 
 from __future__ import annotations
 
