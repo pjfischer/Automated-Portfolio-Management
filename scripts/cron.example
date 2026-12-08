@@ -10,7 +10,8 @@
 SHELL=/bin/bash
 SPM=/home/pjfischer-spark/spark-portfolio-manager
 
-# Saturday 06:00: refresh prices + fundamentals snapshot, then run the rebalance check
+# Saturday 06:00: refresh prices + fundamentals snapshot, then run the rebalance check.
+# `spm rebalance` emails section 5 (the trade list) and the current target portfolio.
 0 6 * * 6   cd /home/pjfischer-spark/spark-portfolio-manager && .venv/bin/spm update-data >> reports/cron.log 2>&1 && .venv/bin/spm rebalance >> reports/cron.log 2>&1
 
 # Mon-Fri 17:00: incremental price update and emergency-exit check (trend break, stop-loss, earnings miss)

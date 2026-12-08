@@ -101,7 +101,7 @@ def rebalance(
     out: str = typer.Option(None, help="report directory (default reports/<date>)"),
     verbose: bool = typer.Option(False),
 ):
-    """Run the scheduled rebalance check and write rebalance.md / trades.csv / portfolio.json."""
+    """Run the scheduled rebalance check, write the report, and email the trade list and target portfolio."""
     cfg = _setup(config, verbose)
     ov = _overrides(preset, None, None, None, objective)
     if ov:
@@ -140,6 +140,17 @@ def rebalance(
             _print_df(active.set_index("ticker")[["action", "from_weight", "to_weight", "delta", "price", "reason"]].round(4), "trades")
     _print_df(pd.DataFrame({"weight": state.weights.sort_values(ascending=False)}).round(4), "target portfolio")
     console.print(f"report: {path}")
+    from spm.reports.mail import MailError, MailNotConfigured, send_rebalance_email
+
+    try:
+        subject = send_rebalance_email(dec, state, dry_run=dry_run)
+    except MailNotConfigured as exc:
+        console.print(f"[yellow]email skipped:[/yellow] {exc}")
+    except MailError as exc:
+        console.print(f"[red]email failed:[/red] {exc}")
+        raise typer.Exit(1) from exc
+    else:
+        console.print(f"emailed: {subject}")
 
 
 @app.command("check-exits")
