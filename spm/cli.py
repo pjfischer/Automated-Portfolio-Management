@@ -101,7 +101,7 @@ def rebalance(
     out: str = typer.Option(None, help="report directory (default reports/<date>)"),
     verbose: bool = typer.Option(False),
 ):
-    """Run the scheduled rebalance check, write the report, and email the trade list and target portfolio."""
+    """Run the scheduled rebalance check, write the report, and email the complete report."""
     cfg = _setup(config, verbose)
     ov = _overrides(preset, None, None, None, objective)
     if ov:
@@ -143,7 +143,7 @@ def rebalance(
     from spm.reports.mail import MailError, MailNotConfigured, send_rebalance_email
 
     try:
-        subject = send_rebalance_email(dec, state, dry_run=dry_run)
+        subject = send_rebalance_email(path, dry_run=dry_run)
     except MailNotConfigured as exc:
         console.print(f"[yellow]email skipped:[/yellow] {exc}")
     except MailError as exc:

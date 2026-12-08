@@ -33,9 +33,10 @@ uv pip install -e ".[cuopt]"                                   # optional: cuOpt
 Everything is configured in [`config/default.yaml`](config/default.yaml); every CLI command accepts `--config`.
 Financial statements (income, balance sheet, cash flow) come from Financial Modeling Prep when
 `FMP_API_KEY` is set. Put the key in `.env` in the project root (gitignored), not in the yaml.
-The same file holds the Gmail settings `spm rebalance` uses to email the trade list and the
-current target portfolio: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`,
-and `MAIL_TO`. `SMTP_PASSWORD` is a Gmail app password (16 lowercase letters; spaces are removed).
+The same file holds the Gmail settings `spm rebalance` uses to email the complete
+`rebalance.md` report, with `trades.csv`, `portfolio.json`, and `ranking.csv` attached:
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`, and `MAIL_TO`.
+`SMTP_PASSWORD` is a Gmail app password (16 lowercase letters; spaces are removed).
 This plan returns the latest 5 quarterly and 5 annual statements per ticker and has a small
 daily request cap, so `spm update-data` fetches only names that are missing or whose newest
 period is older than `fmp.stale_days` (100), and it stops when the cap is hit. Run it again
@@ -50,13 +51,13 @@ surprises still come from yfinance. Set `data.statement_source: yfinance` to ski
 |---|---|
 | `spm update-data` | Download/refresh constituents, OHLCV (incremental), 13-week T-bill rate, a yfinance fundamentals snapshot (market cap, EPS trend/revisions, revenue estimates, earnings history), FMP quarterly + annual statements, and a news-sentiment score from the last 14 days of FMP headlines. Each run appends a dated snapshot, building a point-in-time history going forward. |
 | `spm rank [--date] [--preset basic\|advanced]` | Print the composite factor ranking. |
-| `spm rebalance [--force] [--dry-run]` | Saturday job. Decides whether the 7-day rebalance is due or an emergency exit fired; if so runs the optimizer and writes the report. Persists `data/state/portfolio.json`. Emails the section 5 trade list and the current target portfolio. |
+| `spm rebalance [--force] [--dry-run]` | Saturday job. Decides whether the 7-day rebalance is due or an emergency exit fired; if so runs the optimizer and writes the report. Persists `data/state/portfolio.json`. Emails the complete rebalance report on every run, including a run that finds no trades are due. |
 | `spm check-exits` | Weekday close job. Evaluates trend break (close < 100-DMA and 20d relative strength < 0), stop-loss (-15% from entry) and earnings miss; writes `exits.md`. |
 | `spm backtest [--start --end --preset --max-names --interval --objective]` | Daily backtest; writes `backtest.md`, `equity.csv/png`, `trades.csv`, `holdings.csv`, `metrics.json`. |
 | `spm sweep [--workers N]` | Grid over presets / max names / interval / threshold with walk-forward selection. |
 
-`scripts/cron.example` has a Saturday 06:00 data refresh and rebalance, which sends that email, and a weekday 17:00 exit check
-(`crontab scripts/cron.example` installs it). The weekday exit check does not send mail.
+`scripts/cron.example` has a Saturday 06:00 data refresh and rebalance, which sends that report, and a weekday 17:00 exit check
+(`crontab scripts/cron.example` installs it). The weekday exit check writes `exits.md` and does not send mail.
 
 ## Notebook
 

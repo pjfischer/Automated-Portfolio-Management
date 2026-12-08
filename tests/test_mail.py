@@ -1,44 +1,49 @@
-"""Rebalance email: message contents and SMTP dispatch, without a live mail server."""
+"""Rebalance email: the complete report and SMTP dispatch, without a live mail server."""
 
-import pandas as pd
+from pathlib import Path
 
-from spm.portfolio.rebalance import Decision
-from spm.portfolio.state import PortfolioState, Position
 from spm.reports.mail import MailNotConfigured, MailSettings, rebalance_message, send_rebalance_email
 
+_REPORT = """# Rebalance report: 2026-12-07
 
-def _decision() -> tuple[Decision, PortfolioState]:
-    date = pd.Timestamp("2026-12-07")
-    state = PortfolioState(
-        as_of="2026-12-07",
-        positions={
-            "AIZ": Position("AIZ", 0.181, "2026-11-01", 200.0, sector="Financials"),
-            "HAS": Position("HAS", 0.043, "2026-12-01", 110.0, sector="Consumer Discretionary"),
-        },
-    )
-    trades = pd.DataFrame(
-        [
-            {"ticker": "CVX", "action": "SELL", "from_weight": 0.051, "to_weight": 0.0, "delta": -0.051, "price": 212.12, "pnl_since_entry": -0.073, "reason": ""},
-            {"ticker": "AIZ", "action": "HOLD", "from_weight": 0.181, "to_weight": 0.181, "delta": 0.0, "price": 210.0, "pnl_since_entry": 0.05, "reason": ""},
-        ]
-    )
-    dec = Decision(date=date, trigger="scheduled", locked=["EOG"], trades=trades)
-    return dec, state
+**Trigger:** `scheduled`
+
+## Trades
+
+| ticker | action |
+|---|---|
+| CVX | SELL |
+
+## Target portfolio
+
+| ticker | weight |
+|---|---|
+| AIZ | 18.1% |
+
+## Top of the factor ranking
+
+| ticker | composite |
+|---|---|
+| AIZ | 1.20 |
+"""
 
 
-def test_message_has_section_5_trades_and_target_portfolio():
-    dec, state = _decision()
-    subject, plain, html = rebalance_message(dec, state, dry_run=True)
-    assert "section 5" in subject
-    assert "dry run" in subject
-    assert "Section 5" in plain
-    assert "CVX" in plain and "SELL" in plain
-    assert "HOLD" not in plain
-    assert "Current Target Portfolio" in plain
-    assert "AIZ" in plain and "Financials" in plain
-    assert "EOG" in plain
-    assert "<h2>Section 5</h2>" in html
-    assert "<h2>Current Target Portfolio</h2>" in html
+def _write_report(tmp_path: Path) -> Path:
+    report = tmp_path / "rebalance.md"
+    report.write_text(_REPORT)
+    (tmp_path / "trades.csv").write_text("ticker,action\nCVX,SELL\n")
+    (tmp_path / "portfolio.json").write_text("{}\n")
+    return report
+
+
+def test_message_is_the_complete_report(tmp_path):
+    report = _write_report(tmp_path)
+    subject, plain, html = rebalance_message(report, dry_run=True)
+    assert subject == "SPM rebalance report 2026-12-07 (dry run)"
+    assert plain.startswith("Dry run: portfolio state was not saved.")
+    assert "## Top of the factor ranking" in plain
+    assert "AIZ" in plain and "CVX" in plain
+    assert "## Top of the factor ranking" in html
 
 
 def test_settings_reject_a_missing_recipient_and_strip_spaces():
@@ -61,7 +66,7 @@ def test_settings_reject_a_missing_recipient_and_strip_spaces():
         raise AssertionError("expected MailNotConfigured")
 
 
-def test_send_uses_starttls_and_strips_app_password_spaces(monkeypatch):
+def test_send_uses_starttls_and_attaches_the_report_files(monkeypatch, tmp_path):
     sent = {}
 
     class FakeSMTP:
@@ -83,6 +88,9 @@ def test_send_uses_starttls_and_strips_app_password_spaces(monkeypatch):
         def send_message(self, msg):
             sent["subject"] = msg["Subject"]
             sent["to"] = msg["To"]
+            sent["from"] = msg["From"]
+            sent["plain"] = msg.get_body(preferencelist=("plain",)).get_content()
+            sent["files"] = [part.get_filename() for part in msg.iter_attachments()]
 
         def __enter__(self):
             return self
@@ -91,12 +99,14 @@ def test_send_uses_starttls_and_strips_app_password_spaces(monkeypatch):
             return False
 
     monkeypatch.setattr("spm.reports.mail.smtplib.SMTP", FakeSMTP)
-    dec, state = _decision()
-    settings = MailSettings("smtp.gmail.com", 587, "sender@gmail.com", "abcdefghijklmnop", "sender@gmail.com", "pjfischer@comcast.net")
-    subject = send_rebalance_email(dec, state, settings=settings)
+    report = _write_report(tmp_path)
+    settings = MailSettings("smtp.gmail.com", 587, "paul.dgx.spark@gmail.com", "abcdefghijklmnop", "paul.dgx.spark@gmail.com", "pjfischer@comcast.net")
+    subject = send_rebalance_email(report, settings=settings)
     assert sent["starttls"] is True
     assert sent["port"] == 587
     assert sent["password"] == "abcdefghijklmnop"
+    assert sent["from"] == "paul.dgx.spark@gmail.com"
     assert sent["to"] == "pjfischer@comcast.net"
-    assert subject == sent["subject"]
-    assert "CVX" in subject or "section 5" in subject
+    assert subject == sent["subject"] == "SPM rebalance report 2026-12-07"
+    assert "## Target portfolio" in sent["plain"]
+    assert sent["files"] == ["rebalance.md", "trades.csv", "portfolio.json"]

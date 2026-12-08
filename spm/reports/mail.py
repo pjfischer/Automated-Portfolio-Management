@@ -1,7 +1,8 @@
-"""Email the rebalance trade list and the current target portfolio."""
+"""Email the complete rebalance report written by a run."""
 
 from __future__ import annotations
 
+import mimetypes
 import os
 import smtplib
 from dataclasses import dataclass
@@ -9,11 +10,7 @@ from email.message import EmailMessage
 from html import escape
 from pathlib import Path
 
-import pandas as pd
-
 from spm.config import PROJECT_ROOT
-from spm.portfolio.rebalance import Decision
-from spm.portfolio.state import PortfolioState
 
 _MAIL_KEYS = ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM", "MAIL_TO")
 
@@ -86,146 +83,45 @@ def load_mail_settings(env_path: Path | None = None) -> MailSettings:
     return MailSettings.from_mapping(values)
 
 
-def _blank(value) -> bool:
-    return value is None or (isinstance(value, float) and pd.isna(value))
+_REPORT_FILES = ("rebalance.md", "trades.csv", "portfolio.json", "ranking.csv")
 
 
-def _pct(value, signed: bool = False) -> str:
-    if _blank(value):
-        return ""
-    return f"{value:+.1%}" if signed else f"{value:.1%}"
+def report_files(report_path: Path) -> list[Path]:
+    """The written report and the tables saved beside it."""
+    report_path = Path(report_path)
+    directory = report_path.parent
+    found = [path for name in _REPORT_FILES if (path := directory / name).is_file()]
+    if report_path.is_file() and report_path.resolve() not in {path.resolve() for path in found}:
+        found.insert(0, report_path)
+    return found
 
 
-def _price(value) -> str:
-    if _blank(value):
-        return ""
-    return f"{value:,.2f}"
-
-
-def _text_table(headers: list[str], rows: list[list[str]]) -> str:
-    if not rows:
-        return "(none)"
-    widths = [len(h) for h in headers]
-    for row in rows:
-        for i, cell in enumerate(row):
-            widths[i] = max(widths[i], len(cell))
-    def fmt(row: list[str]) -> str:
-        return "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row))
-    return "\n".join([fmt(headers), fmt(["-" * w for w in widths]), *[fmt(row) for row in rows]])
-
-
-def _html_table(headers: list[str], rows: list[list[str]]) -> str:
-    head = "".join(f"<th>{escape(h)}</th>" for h in headers)
-    body = []
-    for row in rows:
-        body.append("<tr>" + "".join(f"<td>{escape(cell)}</td>" for cell in row) + "</tr>")
-    if not body:
-        body.append(f"<tr><td colspan='{len(headers)}'>(none)</td></tr>")
-    return (
-        "<table border='1' cellpadding='4' cellspacing='0'>"
-        f"<thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>"
-    )
-
-
-def _trade_rows(dec: Decision) -> list[list[str]]:
-    trades = dec.trades
-    if trades is None or trades.empty:
-        return []
-    active = trades[trades["action"] != "HOLD"]
-    rows = []
-    for _, row in active.iterrows():
-        rows.append(
-            [
-                str(row["ticker"]),
-                str(row["action"]),
-                _pct(row["from_weight"]),
-                _pct(row["to_weight"]),
-                _pct(row["delta"], signed=True),
-                _price(row["price"]),
-                _pct(row.get("pnl_since_entry"), signed=True),
-                str(row.get("reason") or ""),
-            ]
-        )
-    return rows
-
-
-def _portfolio_rows(dec: Decision, state: PortfolioState) -> list[list[str]]:
-    rows = []
-    for ticker, pos in sorted(state.positions.items(), key=lambda kv: -kv[1].weight):
-        rows.append(
-            [
-                ticker,
-                f"{pos.weight:.1%}",
-                pos.sector,
-                pos.entry_date,
-                f"{pos.entry_price:,.2f}",
-                str(pos.holding_days(dec.date)),
-            ]
-        )
-    return rows
-
-
-_TRADE_HEADERS = ["ticker", "action", "from", "to", "change", "price", "pnl", "reason"]
-_PORTFOLIO_HEADERS = ["ticker", "weight", "sector", "entry date", "entry price", "days held"]
-
-
-def rebalance_message(dec: Decision, state: PortfolioState, dry_run: bool = False) -> tuple[str, str, str]:
-    """Subject, plain text, and HTML for the section-5 trades and target book."""
-    date = pd.Timestamp(dec.date).date()
-    subject = f"SPM {date}: section 5 and current target portfolio"
+def rebalance_message(report_path: Path, dry_run: bool = False) -> tuple[str, str, str]:
+    """Subject, plain text, and HTML. The body is the full rebalance report."""
+    report_path = Path(report_path)
+    text = report_path.read_text()
+    first = text.splitlines()[0] if text else ""
+    prefix = "# Rebalance report: "
+    date = first[len(prefix):].strip() if first.startswith(prefix) else report_path.parent.name
+    subject = f"SPM rebalance report {date}"
     if dry_run:
         subject += " (dry run)"
-    exits = ", ".join(f"{e.ticker} ({e.reason})" for e in dec.exits) or "none"
-    harvests = ", ".join(f"{h.sell} -> {h.replacement or 'optimizer'}" for h in dec.harvests) or "none"
-    locked = ", ".join(dec.locked) or "none"
-    trade_rows = _trade_rows(dec)
-    portfolio_rows = _portfolio_rows(dec, state)
-    if dec.trigger == "none":
-        summary = "No scheduled rebalance is due and no emergency exit fired. No trades."
-    elif not trade_rows:
-        summary = "The rebalance ran and every weight change was below the trade threshold. No trades."
-    else:
-        summary = f"{len(trade_rows)} trade(s) to move from the current book to the target portfolio."
-
-    lines = [
-        f"Spark Portfolio Manager  {date}",
-        "Dry run: nothing was saved." if dry_run else "Live run: portfolio state was saved.",
-        "",
-        "Section 5",
-        summary,
-        f"Trigger: {dec.trigger}",
-        f"Exits: {exits}",
-        f"Tax-loss harvests: {harvests}",
-        f"Locked (held under the minimum): {locked}",
-        f"One-way turnover: {dec.turnover:.1%}",
-    ]
-    if dec.notes:
-        lines.append("Notes: " + "; ".join(dec.notes))
-    lines.extend(["", _text_table(_TRADE_HEADERS, trade_rows), "", "Current Target Portfolio", "", _text_table(_PORTFOLIO_HEADERS, portfolio_rows)])
-    plain = "\n".join(lines)
-
-    html = f"""\
-<html><body>
-<p><strong>Spark Portfolio Manager {escape(str(date))}</strong><br>
-{escape("Dry run: nothing was saved." if dry_run else "Live run: portfolio state was saved.")}</p>
-<h2>Section 5</h2>
-<p>{escape(summary)}</p>
-<ul>
-<li>Trigger: {escape(dec.trigger)}</li>
-<li>Exits: {escape(exits)}</li>
-<li>Tax-loss harvests: {escape(harvests)}</li>
-<li>Locked (held under the minimum): {escape(locked)}</li>
-<li>One-way turnover: {dec.turnover:.1%}</li>
-</ul>
-{_html_table(_TRADE_HEADERS, trade_rows)}
-<h2>Current Target Portfolio</h2>
-{_html_table(_PORTFOLIO_HEADERS, portfolio_rows)}
-</body></html>
-"""
+    note = "Dry run: portfolio state was not saved.\n\n" if dry_run else ""
+    plain = note + text
+    html = (
+        "<html><body><pre style=\"font-family: ui-monospace, monospace; white-space: pre-wrap\">"
+        f"{escape(plain)}</pre></body></html>"
+    )
     return subject, plain, html
 
 
-def send_email(settings: MailSettings, subject: str, plain: str, html: str | None = None) -> None:
+def send_email(
+    settings: MailSettings,
+    subject: str,
+    plain: str,
+    html: str | None = None,
+    attachments: list[Path] | None = None,
+) -> None:
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = settings.mail_from
@@ -233,6 +129,13 @@ def send_email(settings: MailSettings, subject: str, plain: str, html: str | Non
     msg.set_content(plain)
     if html:
         msg.add_alternative(html, subtype="html")
+    for path in attachments or []:
+        data = Path(path).read_bytes()
+        kind, encoding = mimetypes.guess_type(path.name)
+        if kind is None or encoding is not None:
+            kind = "application/octet-stream"
+        maintype, subtype = kind.split("/", 1)
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=path.name)
     try:
         if settings.port == 465:
             with smtplib.SMTP_SSL(settings.host, settings.port, timeout=30) as smtp:
@@ -253,14 +156,14 @@ def send_email(settings: MailSettings, subject: str, plain: str, html: str | Non
 
 
 def send_rebalance_email(
-    dec: Decision,
-    state: PortfolioState,
+    report_path: Path,
     dry_run: bool = False,
     env_path: Path | None = None,
     settings: MailSettings | None = None,
 ) -> str:
-    """Send the section-5 trades and target portfolio. Returns the subject."""
+    """Send the complete rebalance report and its companion files. Returns the subject."""
     settings = settings or load_mail_settings(env_path)
-    subject, plain, html = rebalance_message(dec, state, dry_run=dry_run)
-    send_email(settings, subject, plain, html)
+    report_path = Path(report_path)
+    subject, plain, html = rebalance_message(report_path, dry_run=dry_run)
+    send_email(settings, subject, plain, html, attachments=report_files(report_path))
     return subject
